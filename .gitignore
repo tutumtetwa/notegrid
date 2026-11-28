@@ -9,3 +9,8 @@ node_modules/
 __pycache__/
 *.pyc
 .DS_Store
+# generated at runtime
+static/audio/
+output.pdf
+output.txt
+summary.mp3
