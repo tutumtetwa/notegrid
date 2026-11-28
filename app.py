@@ -12,7 +12,11 @@ import os
 load_dotenv()
 
 app = Flask(__name__)
-app.secret_key = os.getenv('FLASK_SECRET_KEY', 'fallback-dev-key')  # Fallback for local dev
+app.secret_key = os.getenv('FLASK_SECRET_KEY')
+if not app.secret_key:
+    # Never sign sessions with a known string; a random key just means sessions reset on restart.
+    app.secret_key = os.urandom(32)
+    app.logger.warning('FLASK_SECRET_KEY is not set; using a random key for this process.')
 
 # Database setup
 basedir = os.path.abspath(os.path.dirname(__file__))
