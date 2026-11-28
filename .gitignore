@@ -14,3 +14,4 @@ static/audio/
 output.pdf
 output.txt
 summary.mp3
+!.env.example
