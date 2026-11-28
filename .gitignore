@@ -5,3 +5,4 @@ id_ed25519*
 *.pem
 .env
 .env.*
+node_modules/
