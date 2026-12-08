@@ -11,6 +11,8 @@ from flask import (Flask, abort, flash, redirect, render_template, request, send
                    url_for)
 from io import BytesIO
 
+from sqlalchemy.exc import OperationalError
+
 from models.note_model import Note, _now, db
 from utils.export import to_pdf, to_txt
 from utils.extract import ExtractError, extract_text_from_file
@@ -38,8 +40,26 @@ app.config.update(
 )
 os.makedirs(os.path.join(os.path.dirname(os.path.abspath(__file__)), "database"), exist_ok=True)
 db.init_app(app)
-with app.app_context():
-    db.create_all()  # runs under gunicorn too, not only `python app.py`
+
+
+def init_db():
+    """Create tables at startup (under gunicorn too, not only `python app.py`).
+
+    Gunicorn boots several workers at the same moment. Each one checks that the table is missing,
+    then the slower one's CREATE TABLE fails with "already exists". That's harmless, so retry once:
+    the second create_all sees the table and does nothing.
+    """
+    with app.app_context():
+        try:
+            db.create_all()
+        except OperationalError as e:
+            if "already exists" not in str(e):
+                raise
+            db.session.rollback()
+            db.create_all()
+
+
+init_db()
 
 
 # ---------- helpers ----------
