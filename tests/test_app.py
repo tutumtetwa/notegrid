@@ -109,3 +109,24 @@ def test_launch_basics(client):
         assert needle in home.get_data(as_text=True)
     assert "script-src 'self'" in home.headers["Content-Security-Policy"]
     assert home.headers["X-Frame-Options"] == "DENY"
+
+
+def test_startup_survives_two_workers_creating_tables_at_once(app):
+    """Regression: on Render two gunicorn workers raced to CREATE TABLE and one crashed the server."""
+    import app as notegrid
+    from sqlalchemy.exc import OperationalError
+    real = notegrid.db.create_all
+    calls = []
+
+    def racy():
+        calls.append(1)
+        if len(calls) == 1:  # the other worker won the race
+            raise OperationalError("CREATE TABLE notes", {}, Exception("table notes already exists"))
+        return real()
+
+    notegrid.db.create_all = racy
+    try:
+        notegrid.init_db()  # must not raise
+    finally:
+        notegrid.db.create_all = real
+    assert len(calls) == 2
