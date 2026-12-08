@@ -1,93 +1,219 @@
-from flask import Flask, render_template, request, redirect, url_for, session, send_file, jsonify
-from utils.summarize import generate_summary
-from utils.sentiment import analyze_sentiment
-from utils.export import export_pdf, export_txt
-from utils.tts import generate_audio
-from models.note_model import db, Note
-from utils.extract import extract_text_from_file
-from dotenv import load_dotenv
+import json
 import os
+import re
+import secrets
+import time
+from collections import defaultdict, deque
+from datetime import timedelta
 
-# Load environment variables
+from dotenv import load_dotenv
+from flask import (Flask, abort, flash, redirect, render_template, request, send_file, session,
+                   url_for)
+from io import BytesIO
+
+from models.note_model import Note, _now, db
+from utils.export import to_pdf, to_txt
+from utils.extract import ExtractError, extract_text_from_file
+from utils.sentiment import analyze_sentiment
+from utils.summarize import generate_summary
+from utils import tts
+
 load_dotenv()
 
+MAX_TEXT = 50_000
+RETENTION = timedelta(days=7)
+RECENT = 8
+
 app = Flask(__name__)
-app.secret_key = os.getenv('FLASK_SECRET_KEY')
-if not app.secret_key:
-    # Never sign sessions with a known string; a random key just means sessions reset on restart.
-    app.secret_key = os.urandom(32)
-    app.logger.warning('FLASK_SECRET_KEY is not set; using a random key for this process.')
-
-# Database setup
-basedir = os.path.abspath(os.path.dirname(__file__))
-db_path = os.path.join(basedir, 'database', 'notes.db')
-os.makedirs(os.path.dirname(db_path), exist_ok=True)
-
-app.config['SQLALCHEMY_DATABASE_URI'] = f'sqlite:///{db_path}'
-app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
+app.secret_key = os.getenv("FLASK_SECRET_KEY") or os.urandom(32)  # random key: sessions reset on restart
+app.config.update(
+    MAX_CONTENT_LENGTH=5 * 1024 * 1024,
+    SESSION_COOKIE_SAMESITE="Lax",  # cross-site form posts (CSRF) don't carry the cookie
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SECURE=bool(os.getenv("RENDER")),
+    PERMANENT_SESSION_LIFETIME=RETENTION,
+    SQLALCHEMY_DATABASE_URI=os.getenv("DATABASE_URL")
+    or "sqlite:///" + os.path.join(os.path.dirname(os.path.abspath(__file__)), "database", "notegrid.db"),
+    SQLALCHEMY_TRACK_MODIFICATIONS=False,
+)
+os.makedirs(os.path.join(os.path.dirname(os.path.abspath(__file__)), "database"), exist_ok=True)
 db.init_app(app)
+with app.app_context():
+    db.create_all()  # runs under gunicorn too, not only `python app.py`
 
-@app.route('/', methods=['GET', 'POST'])
+
+# ---------- helpers ----------
+def owner_id():
+    if "owner" not in session:
+        session["owner"] = secrets.token_hex(16)
+        session.permanent = True
+    return session["owner"]
+
+
+def my_note(note_id):
+    note = db.session.get(Note, note_id)
+    if not note or note.owner != session.get("owner"):
+        abort(404)  # same answer for "doesn't exist" and "not yours"
+    return note
+
+
+def recent_notes():
+    if "owner" not in session:
+        return []
+    return (Note.query.filter_by(owner=session["owner"]).order_by(Note.created_at.desc()).limit(RECENT).all())
+
+
+_hits = defaultdict(deque)
+
+
+def rate_limited(bucket, limit, window=60.0):
+    if app.config.get("TESTING") and not app.config.get("TEST_RATE_LIMIT"):
+        return False
+    ip = (request.headers.get("X-Forwarded-For") or request.remote_addr or "?").split(",")[0].strip()
+    now, q = time.monotonic(), _hits[(bucket, ip)]
+    while q and now - q[0] > window:
+        q.popleft()
+    if len(q) >= limit:
+        return True
+    q.append(now)
+    if len(_hits) > 10_000:
+        _hits.clear()
+    return False
+
+
+def make_title(text):
+    first = next((ln.strip() for ln in text.splitlines() if ln.strip()), "Untitled note")
+    first = re.sub(r"^#+\s*", "", first)
+    return first if len(first) <= 70 else first[:67].rstrip() + "..."
+
+
+def purge_old():
+    Note.query.filter(Note.created_at < _now() - RETENTION).delete()
+
+
+@app.after_request
+def security_headers(resp):
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    resp.headers["X-Frame-Options"] = "DENY"
+    resp.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    resp.headers["Content-Security-Policy"] = (
+        "default-src 'self'; img-src 'self' data:; media-src 'self' blob:; style-src 'self'; "
+        "script-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+    )
+    return resp
+
+
+# ---------- pages ----------
+@app.get("/")
 def index():
-    if request.method == 'POST':
-        manual_text = request.form.get('text', '')
-        summary_length = request.form.get('length', 'medium')
-        file = request.files.get('file')
-
-        text = manual_text.strip()
-        if file and not text:
-            text = extract_text_from_file(file)
-
-        if not text.strip():
-            session['error'] = "No input text found!"
-            session['text'] = ''
-            return redirect(url_for('index'))
-
-        summary = generate_summary(text, length=summary_length)
-        sentiment = analyze_sentiment(text)
-
-        new_note = Note(content=text, summary=summary, sentiment=sentiment)
-        db.session.add(new_note)
-        db.session.commit()
-
-        session['summary'] = summary
-        session['sentiment'] = sentiment
-        session['text'] = text
-        session['error'] = None
-
-        return redirect(url_for('index'))
-
-    # Handle GET and display session values
-    summary = session.pop('summary', None)
-    sentiment = session.pop('sentiment', None)
-    text = session.pop('text', '')
-    error = session.pop('error', None)
-
-    return render_template("index.html", summary=summary, sentiment=sentiment, text=text, error=error)
+    return render_template("index.html", note=None, recent=recent_notes(), draft="")
 
 
-@app.route('/export/pdf', methods=['POST'])
-def export_as_pdf():
-    text = request.form.get('text', '')
-    pdf_path = export_pdf(text)
-    return send_file(pdf_path, as_attachment=True)
+@app.post("/")
+def analyze():
+    if rate_limited("analyze", 15):
+        flash("Too many notes in a minute. Wait a moment and try again.")
+        return redirect(url_for("index"))
+    text = request.form.get("text", "").strip()
+    file = request.files.get("file")
+    if not text and file and file.filename:
+        try:
+            text = extract_text_from_file(file).strip()
+        except ExtractError as e:
+            flash(str(e))
+            return redirect(url_for("index"))
+    if not text:
+        flash("Paste some text or upload a file first.")
+        return redirect(url_for("index"))
+    truncated = len(text) > MAX_TEXT
+    text = text[:MAX_TEXT]
+
+    result = generate_summary(text, request.form.get("length", "medium"))
+    label, polarity = analyze_sentiment(text)
+    note = Note(owner=owner_id(), title=make_title(text), content=text, summary=result["summary"],
+                method=result["method"], key_terms=json.dumps(result["key_terms"]), sentiment=label,
+                polarity=polarity)
+    purge_old()
+    db.session.add(note)
+    db.session.commit()
+    if truncated:
+        flash(f"That was long, so only the first {MAX_TEXT:,} characters were summarized.")
+    return redirect(url_for("view_note", note_id=note.id))  # only the id travels, never the text
 
 
-@app.route('/export/txt', methods=['POST'])
-def export_as_txt():
-    text = request.form.get('text', '')
-    txt_path = export_txt(text)
-    return send_file(txt_path, as_attachment=True)
+@app.get("/n/<note_id>")
+def view_note(note_id):
+    return render_template("index.html", note=my_note(note_id), recent=recent_notes(), draft="")
 
 
-@app.route('/voice', methods=['POST'])
-def voice_summary():
-    summary = request.form['summary']
-    audio_path, filename = generate_audio(summary)
-    return jsonify({'audio_url': f'/static/audio/{filename}'})
+@app.post("/n/<note_id>/delete")
+def delete_note(note_id):
+    db.session.delete(my_note(note_id))
+    db.session.commit()
+    flash("Note deleted.")
+    return redirect(url_for("index"))
 
 
-if __name__ == '__main__':
-    with app.app_context():
-        db.create_all()
-    app.run(host='0.0.0.0', port=8080)
+@app.get("/n/<note_id>.txt")
+def export_txt(note_id):
+    note = my_note(note_id)
+    return send_file(BytesIO(to_txt(note)), mimetype="text/plain", as_attachment=True,
+                     download_name=f"notegrid-{note.id[:8]}.txt")
+
+
+@app.get("/n/<note_id>.pdf")
+def export_pdf(note_id):
+    note = my_note(note_id)
+    return send_file(BytesIO(to_pdf(note)), mimetype="application/pdf", as_attachment=True,
+                     download_name=f"notegrid-{note.id[:8]}.pdf")
+
+
+@app.post("/n/<note_id>/audio")
+def audio(note_id):
+    note = my_note(note_id)
+    if rate_limited("audio", 6):
+        return {"error": "Too many audio requests. Try again in a minute."}, 429
+    try:
+        mp3 = tts.synthesize(note.summary)
+    except Exception:
+        app.logger.exception("text to speech failed")
+        return {"error": "Audio isn't available right now."}, 502
+    return send_file(BytesIO(mp3), mimetype="audio/mpeg", download_name="summary.mp3")
+
+
+@app.get("/privacy")
+def privacy():
+    return render_template("privacy.html", recent=[])
+
+
+@app.get("/robots.txt")
+def robots():
+    body = f"User-agent: *\nAllow: /\nDisallow: /n/\nSitemap: {request.url_root}sitemap.xml\n"
+    return app.response_class(body, mimetype="text/plain")
+
+
+@app.get("/sitemap.xml")
+def sitemap():
+    urls = "".join(f"<url><loc>{request.url_root.rstrip('/')}{p}</loc></url>" for p in ("/", "/privacy"))
+    body = f'<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{urls}</urlset>'
+    return app.response_class(body, mimetype="application/xml")
+
+
+@app.get("/health")
+def health():
+    return {"status": "ok"}
+
+
+@app.errorhandler(404)
+def not_found(_):
+    return render_template("404.html", recent=[]), 404
+
+
+@app.errorhandler(413)
+def too_large(_):
+    flash("That file is over 5 MB. Try a smaller one or paste the text.")
+    return redirect(url_for("index"))
+
+
+if __name__ == "__main__":
+    app.run(host="0.0.0.0", port=int(os.getenv("PORT", 8080)), debug=bool(os.getenv("FLASK_DEBUG")))

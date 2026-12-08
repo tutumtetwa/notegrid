@@ -1,293 +1,87 @@
-<!DOCTYPE html>
-<html lang="en" class="scroll-smooth">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
-  <title>NoteGrid ✨</title>
+{% extends "base.html" %}
+{% block title %}{% if note %}{{ note.title }} · NoteGrid{% else %}NoteGrid · Summarize your notes{% endif %}{% endblock %}
+{% block main %}
+{% if not note %}
+<section class="hero">
+  <h1>Long notes in, the parts worth remembering out.</h1>
+  <p class="lede">Paste lecture notes or an article, or upload a PDF or Word file. You get the key sentences, key terms and the overall tone, plus audio and exports.</p>
+</section>
+{% endif %}
 
-  <link rel="icon" type="image/x-icon" href="{{ url_for('static', filename='favicon.ico') }}">
-
-  <link rel="icon" type="image/png" href="{{ url_for('static', filename='favicon-96x96.png') }}" sizes="96x96">
-  <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='favicon.svg') }}">
-  <link rel="shortcut icon" href="{{ url_for('static', filename='favicon.ico') }}">
-  <link rel="apple-touch-icon" sizes="180x180" href="{{ url_for('static', filename='apple-touch-icon.png') }}">
-  <link rel="manifest" href="{{ url_for('static', filename='site.webmanifest') }}">
-  <script src="https://cdn.tailwindcss.com"></script>
-  <link rel="icon" type="image/x-icon" href="{{ url_for('static', filename='favicon.ico') }}">
-
-  <link rel="icon" type="image/png" href="{{ url_for('static', filename='favicon-96x96.png') }}" sizes="96x96">
-  <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='favicon.svg') }}">
-  <link rel="shortcut icon" href="{{ url_for('static', filename='favicon.ico') }}">
-  <link rel="apple-touch-icon" sizes="180x180" href="{{ url_for('static', filename='apple-touch-icon.png') }}">
-  <link rel="manifest" href="{{ url_for('static', filename='site.webmanifest') }}">
-
-  <script>
-    tailwind.config = {
-      darkMode: 'class',
-      theme: {
-        extend: {
-          fontFamily: {
-            inter: ['Inter', 'sans-serif'],
-          },
-        },
-      },
-    };
-  </script>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
-  <style>
-    .fade-in {
-      animation: fadeIn 0.5s ease-in-out;
-    }
-    @keyframes fadeIn {
-      from { opacity: 0; transform: translateY(5px); }
-      to { opacity: 1; transform: translateY(0); }
-    }
-  </style>
-</head>
-<body class="relative bg-white text-gray-900 dark:bg-gray-900 dark:text-gray-100 font-inter min-h-screen transition-all">
-
-<!-- 🌄 Background graphic -->
-<div class="absolute inset-0 z-0 bg-[url('/static/bg-pattern.svg')] bg-cover bg-center opacity-10 dark:opacity-20 pointer-events-none"></div>
-
-<!-- Main container -->
-<div class="relative z-10 max-w-3xl mx-auto px-4 py-8 sm:px-6 fade-in">
-  <header class="flex justify-between items-center mb-6">
-    <h1 class="text-3xl font-bold text-blue-600 dark:text-blue-400">🧠 NoteGrid</h1>
-    <button onclick="toggleTheme()" class="px-3 py-1 bg-gray-200 dark:bg-gray-700 rounded-md hover:opacity-80">
-      🌞 / 🌙
-    </button>
-  </header>
-
-  <!-- 📝 Input Form -->
-  <form method="POST" enctype="multipart/form-data" class="space-y-4 bg-white dark:bg-gray-800 p-6 rounded-lg shadow-md" autocomplete="off" onsubmit="showSpinner()">
-    <label for="text" class="block font-medium">Enter Text:</label>
-    <textarea name="text" rows="5" placeholder="Paste or type your notes here..." class="w-full p-3 border border-gray-300 dark:border-gray-700 rounded dark:bg-gray-900 dark:text-white resize-none">{{ text or '' }}</textarea>
-
-    <div>
-      <label for="file" class="block font-medium">Or Upload a File:</label>
-      <input type="file" name="file" accept=".txt,.md,.pdf,.docx" class="w-full file:mr-4 file:py-2 file:px-4 file:rounded file:border-0 file:text-sm file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100"/>
-    </div>
-
-    <div>
-      <label for="length" class="block font-medium">Summary Length:</label>
-      <select name="length" id="length" class="mt-1 w-full rounded border border-gray-300 dark:border-gray-700 p-2 dark:bg-gray-900 dark:text-white">
-        <option value="short">Short</option>
-        <option value="medium" selected>Medium</option>
-        <option value="long">Long</option>
-      </select>
-    </div>
-
-    <button type="submit" class="w-full bg-blue-600 text-white px-4 py-2 rounded hover:bg-blue-700">
-      🔍 Analyze
-    </button>
-    
-    <button type="button" onclick="resetPage(true)" class="w-full bg-gray-500 text-white px-4 py-2 rounded hover:bg-gray-600">
-      🔁 Reset
-    </button>
-  </form>
-
-  <!-- Spinner -->
-  <div id="spinner" class="hidden mt-4 text-center">
-    <div class="animate-spin h-8 w-8 border-4 border-blue-400 border-t-transparent rounded-full mx-auto"></div>
-    <p class="text-sm mt-2 text-blue-500">Analyzing...</p>
+<form class="card compose" method="post" action="{{ url_for('analyze') }}" enctype="multipart/form-data" id="compose">
+  <label class="label" for="text">Your notes</label>
+  <textarea id="text" name="text" rows="{{ 5 if note else 9 }}" maxlength="50000" placeholder="Paste text here…">{{ draft }}</textarea>
+  <div class="row between">
+    <label class="drop" id="drop">
+      <input type="file" name="file" id="file" accept=".txt,.md,.pdf,.docx">
+      <span id="file-label">or <u>upload a file</u> (PDF, Word, TXT, Markdown · 5 MB max)</span>
+    </label>
+    <span class="count" id="count" aria-live="polite">0 words</span>
   </div>
-
-  {% if error %}
-    <p class="text-red-500 mt-4">❌ {{ error }}</p>
-  {% endif %}
-
-  {% if summary %}
-  <div class="mt-8 space-y-4">
-    <form id="summaryForm" class="flex flex-wrap gap-4 items-center">
-      <textarea name="summary" id="summaryInput" hidden>{{ summary }}</textarea>
-      <button type="button" onclick="generateAudio()" class="bg-green-600 text-white px-4 py-2 rounded hover:bg-green-700 w-full sm:w-auto">🔊 Generate Audio</button>
-      
-        
-
-   
-
-    <div id="audioSection" class="hidden p-4 bg-gray-100 dark:bg-gray-800 rounded-lg">
-      <h3 class="font-semibold mb-1">🎧 Audio Summary</h3>
-      <audio id="audioPlayer" controls class="w-full mb-2"></audio>
-      <a id="downloadLink" class="text-blue-600 dark:text-blue-400 underline block" download>⬇️ Download Audio</a>
-    </div>
+  <div class="row between wrap">
+    <fieldset class="seg" aria-label="Summary length">
+      {% for v in ('short', 'medium', 'long') %}
+      <input type="radio" name="length" id="len-{{ v }}" value="{{ v }}" {% if v == 'medium' %}checked{% endif %}>
+      <label for="len-{{ v }}">{{ v|capitalize }}</label>
+      {% endfor %}
+    </fieldset>
+    <button class="btn primary" type="submit" id="go">Summarize</button>
   </div>
+</form>
 
-  <section class="mt-6 p-4 bg-blue-50 dark:bg-blue-900/20 border-l-4 border-blue-500 rounded">
-    <h2 class="text-xl font-semibold mb-1">📝 Summary</h2>
-    <p id="summaryOutput">{{ summary }}</p>
+{% if note %}
+<article class="card result" aria-labelledby="note-title">
+  <div class="meta">
+    <span>{{ note.words_in }} words → {{ note.words_out }}</span>
+    {% if note.shorter_pct %}<span class="pill">{{ note.shorter_pct }}% shorter</span>{% endif %}
+    <span class="muted">{{ note.method }}</span>
+  </div>
+  <h2 id="note-title">{{ note.title }}</h2>
+  <p class="summary" id="summary">{{ note.summary }}</p>
 
-     <div class="mt-2">
-      <button
-        onclick="copySummary()"
-        aria-label="Copy summary to clipboard"
-        class="bg-gray-600 text-white px-4 py-2 rounded hover:bg-gray-700 w-full sm:w-auto"
-      >
-        📋 Copy Summary
-      </button>
-    </div>
-    
-  </section>
-
- 
+  {% if note.terms %}
+  <h3 class="label">Key terms</h3>
+  <ul class="chips">{% for t in note.terms %}<li>{{ t }}</li>{% endfor %}</ul>
   {% endif %}
 
-  
+  <h3 class="label">Tone</h3>
+  <p class="tone tone-{{ note.sentiment|lower }}">{{ note.sentiment }} <span class="muted">({{ '%+.2f'|format(note.polarity) }} on a −1 to +1 scale)</span></p>
 
-  
-
-  {% if sentiment %}
-  <section class="mt-4 p-4 bg-pink-50 dark:bg-pink-900/20 border-l-4 border-pink-500 rounded">
-    <h2 class="text-xl font-semibold mb-1">❤️ Sentiment</h2>
-    <p>{{ sentiment }}</p>
-  </section>
-  {% endif %}
-
-  {% if text %}
-  <div class="mt-6 grid grid-cols-1 sm:grid-cols-2 gap-4">
-    <form method="POST" action="/export/pdf" onsubmit="showToast('📤 PDF downloaded!')">
-      <input type="hidden" name="text" value="{{ text }}">
-      <button type="submit" class="w-full bg-red-500 hover:bg-red-600 text-white py-2 rounded-md font-semibold">📤 Export as PDF</button>
-    </form>
-    <form method="POST" action="/export/txt" onsubmit="showToast('📄 Text file downloaded!')">
-      <input type="hidden" name="text" value="{{ text }}">
-      <button type="submit" class="w-full bg-yellow-500 hover:bg-yellow-600 text-white py-2 rounded-md font-semibold">📄 Export as Text</button>
+  <div class="actions">
+    <button class="btn" type="button" id="listen" data-url="{{ url_for('audio', note_id=note.id) }}">Listen</button>
+    <button class="btn" type="button" id="copy">Copy summary</button>
+    <a class="btn" href="{{ url_for('export_pdf', note_id=note.id) }}">PDF</a>
+    <a class="btn" href="{{ url_for('export_txt', note_id=note.id) }}">Text</a>
+    <form method="post" action="{{ url_for('delete_note', note_id=note.id) }}" class="push">
+      <button class="btn ghost danger" type="submit">Delete</button>
     </form>
   </div>
-  {% endif %}
-</div>
+  <audio id="player" controls hidden></audio>
 
-<!-- Toast -->
-<div id="toast" class="fixed bottom-4 right-4 bg-green-500 text-white px-4 py-2 rounded shadow hidden"></div>
+  <details class="original">
+    <summary>Original text</summary>
+    <p>{{ note.content }}</p>
+  </details>
+</article>
+{% endif %}
 
-<script>
-  function toggleTheme() {
-    const html = document.documentElement;
-    html.classList.toggle('dark');
-    localStorage.setItem('theme', html.classList.contains('dark') ? 'dark' : 'light');
-  }
+{% if recent %}
+<section class="recent" aria-labelledby="recent-h">
+  <h2 id="recent-h" class="label">Your recent notes <span class="muted">· kept 7 days, only on this browser</span></h2>
+  <ul>
+    {% for n in recent %}
+    <li><a href="{{ url_for('view_note', note_id=n.id) }}" {% if note and n.id == note.id %}aria-current="page"{% endif %}>
+      <span>{{ n.title }}</span><time datetime="{{ n.created_at.isoformat() }}Z">{{ n.created_at.strftime('%b %-d') }}</time></a></li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
 
-  document.addEventListener('DOMContentLoaded', () => {
-    if (localStorage.getItem('theme') === 'dark') {
-      document.documentElement.classList.add('dark');
-    }
-  });
-
-  function showSpinner() {
-    document.getElementById('spinner').classList.remove('hidden');
-  }
-
-  function showToast(msg) {
-    const toast = document.getElementById('toast');
-    toast.textContent = msg;
-    toast.classList.remove('hidden');
-    setTimeout(() => toast.classList.add('hidden'), 3000);
-  }
-
-  function resetForm() {
-  document.querySelector('textarea[name="text"]').value = '';
-  document.querySelector('input[name="file"]').value = '';
-  document.querySelector('select[name="length"]').value = 'medium';
-  document.getElementById('spinner')?.classList.add('hidden');
-  document.getElementById('audioSection')?.classList.add('hidden');
-  document.getElementById('toast')?.classList.add('hidden');
-
-  // Optionally hide summary/sentiment (if dynamically loaded via JS or separate container IDs)
-  document.querySelectorAll('section, .result, #summaryForm').forEach(el => {
-    el?.classList?.add('hidden');
-  });
-
-  // Clear audio player if loaded
-  const audioPlayer = document.getElementById('audioPlayer');
-  if (audioPlayer) {
-    audioPlayer.pause();
-    audioPlayer.src = '';
-  }
-}
-
-
-  
-
-
-
-  function generateAudio() {
-    const summary = document.getElementById('summaryInput').value;
-    const btn = document.querySelector('#summaryForm button');
-    btn.disabled = true;
-    btn.textContent = "Generating...";
-
-    fetch('/voice', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({ summary })
-    })
-    .then(response => response.json())
-    .then(data => {
-      const audioURL = data.audio_url + '?t=' + new Date().getTime();
-      const audioPlayer = document.getElementById('audioPlayer');
-      const downloadLink = document.getElementById('downloadLink');
-
-      audioPlayer.src = audioURL;
-      audioPlayer.load();
-      downloadLink.href = audioURL;
-
-      document.getElementById('audioSection').classList.remove('hidden');
-      showToast('✅ Audio ready!');
-    })
-    .catch(err => {
-      console.error(err);
-      alert("❌ Failed to generate audio.");
-    })
-    .finally(() => {
-      btn.disabled = false;
-      btn.textContent = "🔊 Generate Audio";
-    });
-  }
-
- function copySummary() {
-  const summaryEl = document.getElementById('summaryOutput');
-  if (!summaryEl) {
-    showToast('⚠️ Summary element not found.');
-    return;
-  }
-
-  const text = summaryEl.innerText.trim();
-
-  if (!text || text.toLowerCase() === 'paste or write something') {
-    showToast('⚠️ Nothing to copy!');
-    return;
-  }
-
-  if (navigator.clipboard && navigator.clipboard.writeText) {
-    navigator.clipboard.writeText(text)
-      .then(() => showToast('📋 Summary copied!'))
-      .catch(err => {
-        console.error('Clipboard error:', err);
-        alert('❌ Copy failed: ' + err.message);
-      });
-  } else {
-    // Fallback: Create a temporary input element to copy
-    const tempInput = document.createElement('textarea');
-    tempInput.value = text;
-    document.body.appendChild(tempInput);
-    tempInput.select();
-    document.execCommand('copy');
-    document.body.removeChild(tempInput);
-    showToast('📋 Summary copied! (Fallback method)');
-  }
-}
-
-
-
-
-
-  function resetPage(force) {
-  if (force) {
-    window.location.href = window.location.pathname; // hard reload without query params or form data
-  } else {
-    location.reload();
-  }
-}
-</script>
-</body>
-</html>
+{% if not note %}
+<section class="how">
+  <div><h3>Key sentences</h3><p>TextRank scores every sentence by how much it connects to the rest and keeps the most central ones, in order.</p></div>
+  <div><h3>Key terms</h3><p>The words and phrases that matter most in this text, not just the most frequent ones.</p></div>
+  <div><h3>Listen or export</h3><p>Hear the summary read aloud, or download it as a PDF or text file with the original.</p></div>
+</section>
+{% endif %}
+{% endblock %}

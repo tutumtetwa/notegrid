@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}Privacy & terms · NoteGrid{% endblock %}
+{% block description %}What NoteGrid stores, for how long, and who else sees your text.{% endblock %}
+{% block main %}
+<article class="card prose">
+  <h1>Privacy &amp; terms</h1>
+  <h2>What we keep</h2>
+  <p>When you summarize something, NoteGrid stores the text, its summary, key terms and tone so you can reopen it. Each note is linked to a random ID in a cookie on your browser, not to your name or email. Only that browser can open it. Notes are deleted automatically after 7 days, and you can delete one any time.</p>
+  <h2>Who else sees your text</h2>
+  <p>If you press <b>Listen</b>, the summary is sent to Google's text-to-speech service to make the audio. Nothing else is sent anywhere. There are no ads, no analytics and no tracking cookies; the one cookie is what keeps your notes yours.</p>
+  <h2>Terms</h2>
+  <p>NoteGrid is a free student project provided as-is, with no guarantee it's accurate or available. Summaries can leave out important details, so check the original for anything that matters. Don't upload anything you aren't allowed to share, or anything sensitive.</p>
+  <p><a href="{{ url_for('index') }}">← Back to NoteGrid</a></p>
+</article>
+{% endblock %}

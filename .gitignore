@@ -15,3 +15,6 @@ output.pdf
 output.txt
 summary.mp3
 !.env.example
+database/*.db
+.venv/
+.pytest_cache/
