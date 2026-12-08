@@ -130,3 +130,14 @@ def test_startup_survives_two_workers_creating_tables_at_once(app):
     finally:
         notegrid.db.create_all = real
     assert len(calls) == 2
+
+
+def test_workers_share_one_secret_key(tmp_path, monkeypatch):
+    """Regression: each gunicorn worker made its own random key, so cookies failed on the other worker."""
+    import app as notegrid
+    monkeypatch.delenv("FLASK_SECRET_KEY", raising=False)
+    path = str(tmp_path / "db" / ".secret_key")
+    first, second = notegrid.load_secret_key(path), notegrid.load_secret_key(path)
+    assert first == second and len(first) == 64
+    monkeypatch.setenv("FLASK_SECRET_KEY", "from-env")
+    assert notegrid.load_secret_key(path) == "from-env"

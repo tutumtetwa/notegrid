@@ -18,3 +18,4 @@ summary.mp3
 database/*.db
 .venv/
 .pytest_cache/
+database/.secret_key
