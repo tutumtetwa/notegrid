@@ -27,7 +27,33 @@ RETENTION = timedelta(days=7)
 RECENT = 8
 
 app = Flask(__name__)
-app.secret_key = os.getenv("FLASK_SECRET_KEY") or os.urandom(32)  # random key: sessions reset on restart
+
+
+def load_secret_key(path):
+    """FLASK_SECRET_KEY if set; otherwise one random key shared by every worker through a file.
+
+    A per-process random key breaks with several gunicorn workers: a cookie signed by one worker is
+    rejected by the next, so people see their own notes as "not found" about half the time.
+    O_EXCL makes exactly one worker create the file; the others read it.
+    """
+    if os.getenv("FLASK_SECRET_KEY"):
+        return os.getenv("FLASK_SECRET_KEY")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w") as f:
+            f.write(secrets.token_hex(32))
+    except FileExistsError:
+        pass
+    for _ in range(50):  # the creating worker may still be writing
+        key = open(path).read().strip()
+        if len(key) == 64:
+            return key
+        time.sleep(0.05)
+    raise RuntimeError("could not read the shared secret key")
+
+
+app.secret_key = load_secret_key(os.path.join(os.path.dirname(os.path.abspath(__file__)), "database", ".secret_key"))
 app.config.update(
     MAX_CONTENT_LENGTH=5 * 1024 * 1024,
     SESSION_COOKIE_SAMESITE="Lax",  # cross-site form posts (CSRF) don't carry the cookie
