@@ -40,14 +40,18 @@ def textrank(sentences, k, damping=0.85, iters=100):
         X = TfidfVectorizer(stop_words="english").fit_transform(sentences)
     except ValueError:  # nothing but stop words
         return list(range(k))
-    sim = (X @ X.T).toarray()  # rows are L2-normalised, so this is cosine similarity
-    np.fill_diagonal(sim, 0)
-    rows = sim.sum(axis=1, keepdims=True)
-    rows[rows == 0] = 1
-    M = sim / rows
+    # Rows are L2-normalised, so X @ X.T is cosine similarity. It's applied in two sparse steps
+    # and never built, so memory grows with the text instead of with the square of the sentence count.
+    own = np.asarray(X.multiply(X).sum(axis=1)).ravel()  # each sentence's similarity to itself, left out
+
+    def sim(v):
+        return X @ (X.T @ v) - own * v
+
+    rows = sim(np.ones(n))
+    rows[rows < 1e-9] = 1
     r = np.full(n, 1 / n)
     for _ in range(iters):
-        nxt = (1 - damping) / n + damping * (M.T @ r)
+        nxt = (1 - damping) / n + damping * sim(r / rows)
         done = np.abs(nxt - r).sum() < 1e-8
         r = nxt
         if done:

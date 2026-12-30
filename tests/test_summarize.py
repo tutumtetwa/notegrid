@@ -56,3 +56,33 @@ def test_sentiment_labels():
     assert analyze_sentiment("I love this, it is wonderful")[0] == "Positive"
     assert analyze_sentiment("This is terrible and awful")[0] == "Negative"
     assert analyze_sentiment("The meeting is at noon")[0] == "Neutral"
+
+
+def test_thousands_of_short_lines_stay_small():
+    """Regression: memory must grow with the text, not with the square of the sentence count."""
+    import tracemalloc
+    from itertools import product
+    words = ["".join(p) for p in product("bcdfghjklmnpqrstvwxz", repeat=3)]
+    text = "\n".join(words[i % len(words)] for i in range(12_500))
+    tracemalloc.start()
+    try:
+        assert s.generate_summary(text)["summary"]
+        assert tracemalloc.get_traced_memory()[1] < 100 * 1024 * 1024
+    finally:
+        tracemalloc.stop()
+
+
+def test_textrank_matches_the_dense_formula():
+    import numpy as np
+    from sklearn.feature_extraction.text import TfidfVectorizer
+    sentences = s.split_sentences(LECTURE)
+    X = TfidfVectorizer(stop_words="english").fit_transform(sentences)
+    sim = (X @ X.T).toarray()
+    np.fill_diagonal(sim, 0)
+    rows = sim.sum(axis=1, keepdims=True)
+    rows[rows == 0] = 1
+    r = np.full(len(sentences), 1 / len(sentences))
+    for _ in range(100):
+        r = 0.15 / len(sentences) + 0.85 * ((sim / rows).T @ r)
+    for k in (1, 3, 5):
+        assert s.textrank(sentences, k) == sorted(np.argsort(-r, kind="stable")[:k].tolist())

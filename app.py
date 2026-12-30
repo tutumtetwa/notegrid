@@ -98,25 +98,35 @@ def owner_id():
 
 def my_note(note_id):
     note = db.session.get(Note, note_id)
-    if not note or note.owner != session.get("owner"):
-        abort(404)  # same answer for "doesn't exist" and "not yours"
+    if not note or note.owner != session.get("owner") or note.created_at < _now() - RETENTION:
+        abort(404)  # same answer for "doesn't exist", "not yours" and "expired"
     return note
 
 
 def recent_notes():
     if "owner" not in session:
         return []
-    return (Note.query.filter_by(owner=session["owner"]).order_by(Note.created_at.desc()).limit(RECENT).all())
+    return (Note.query.filter(Note.owner == session["owner"], Note.created_at >= _now() - RETENTION)
+            .order_by(Note.created_at.desc()).limit(RECENT).all())
 
 
 _hits = defaultdict(deque)
 
 
+def client_ip():
+    """The visitor's address. X-Forwarded-For can be written by the visitor, so it is never used.
+
+    Render's traffic comes through Cloudflare, which always sets CF-Connecting-IP itself.
+    """
+    if os.getenv("RENDER"):
+        return request.headers.get("CF-Connecting-IP") or request.remote_addr or "?"
+    return request.remote_addr or "?"
+
+
 def rate_limited(bucket, limit, window=60.0):
     if app.config.get("TESTING") and not app.config.get("TEST_RATE_LIMIT"):
         return False
-    ip = (request.headers.get("X-Forwarded-For") or request.remote_addr or "?").split(",")[0].strip()
-    now, q = time.monotonic(), _hits[(bucket, ip)]
+    now, q = time.monotonic(), _hits[(bucket, client_ip())]
     while q and now - q[0] > window:
         q.popleft()
     if len(q) >= limit:
@@ -135,6 +145,14 @@ def make_title(text):
 
 def purge_old():
     Note.query.filter(Note.created_at < _now() - RETENTION).delete()
+
+
+@app.before_request
+def block_cross_site_posts():
+    """A form on another site can't read a visitor's notes (the cookie is SameSite=Lax), but the answer would set
+    a new session cookie over theirs and they'd lose their notes. Browsers label such requests themselves."""
+    if request.method == "POST" and request.headers.get("Sec-Fetch-Site") == "cross-site":
+        abort(403)
 
 
 @app.after_request
@@ -229,7 +247,7 @@ def audio(note_id):
 
 @app.get("/privacy")
 def privacy():
-    return render_template("privacy.html", recent=[])
+    return render_template("privacy.html", recent=[], ai=bool(os.getenv("HF_TOKEN")))
 
 
 @app.get("/robots.txt")
