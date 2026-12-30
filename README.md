@@ -37,8 +37,10 @@ Now:
 
 - A strict Content Security Policy (`script-src 'self'`, no CDNs), plus `X-Frame-Options: DENY`.
 - Session cookie is HttpOnly, SameSite=Lax and Secure in production.
-- Per-IP rate limits on summarizing and on audio, since audio calls Google.
-- Upload type and size checks, and a PDF page cap.
+- Per-IP rate limits on summarizing and on audio, since audio calls Google. The address comes from the host's proxy, never
+  from a header the visitor can write.
+- Form posts from other sites are refused.
+- Upload type and size checks, a PDF page cap, and limits on how far a compressed PDF or Word file may unpack.
 - Errors never echo internals.
 
 ## Run it
@@ -61,7 +63,7 @@ Environment variables:
 pip install pytest && pytest -q
 ```
 
-21 tests, run in GitHub Actions on every push and PR. They cover:
+31 tests, run in GitHub Actions on every push and PR. They cover:
 
 - TextRank ordering and off-topic sentence removal
 - the length settings
@@ -71,7 +73,7 @@ pip install pytest && pytest -q
 - upload validation
 - Unicode PDF export
 - audio errors
-- rate limiting
+- rate limiting, and upload and memory limits
 - robots.txt, sitemap.xml, metadata and security headers
 
 ## Built by
